@@ -10,6 +10,17 @@ resource "aws_security_group" "alb" {
     cidr_blocks = [var.alb_allowed_cidr]
   }
 
+  dynamic "ingress" {
+    for_each = local.https_enabled ? [1] : []
+
+    content {
+      from_port   = 443
+      to_port     = 443
+      protocol    = "tcp"
+      cidr_blocks = [var.alb_allowed_cidr]
+    }
+  }
+
   egress {
     from_port   = 0
     to_port     = 0

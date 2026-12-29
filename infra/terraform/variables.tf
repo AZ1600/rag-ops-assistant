@@ -5,9 +5,9 @@ variable "aws_region" {
 }
 
 variable "aws_profile" {
-  description = "Local AWS CLI profile used when running Terraform manually"
+  description = "Local AWS CLI profile. Leave unset to use the standard AWS credential sources."
   type        = string
-  default     = "one-piece-new"
+  default     = null
 }
 
 variable "project_name" {
@@ -43,4 +43,27 @@ variable "container_port" {
 variable "alb_allowed_cidr" {
   description = "CIDR allowed to reach the personal-project ALB"
   type        = string
+}
+
+variable "subnet_ids" {
+  description = "Public subnets in the default VPC, in at least two zones. Uses every default VPC subnet when unset."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.subnet_ids == null ? true : length(distinct(var.subnet_ids)) >= 2
+    error_message = "Provide at least two different subnets. The load balancer needs two availability zones."
+  }
+}
+
+variable "certificate_arn" {
+  description = "ACM certificate for HTTPS. When set, HTTP requests are redirected to HTTPS."
+  type        = string
+  default     = null
+}
+
+variable "log_retention_days" {
+  description = "Days to keep application logs"
+  type        = number
+  default     = 14
 }
