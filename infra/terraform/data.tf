@@ -14,7 +14,9 @@ data "aws_subnets" "default" {
 locals {
   aws_account_id = data.aws_caller_identity.current.account_id
 
-  public_subnet_ids = sort(data.aws_subnets.default.ids)
+  public_subnet_ids = var.subnet_ids == null ? sort(data.aws_subnets.default.ids) : var.subnet_ids
+
+  https_enabled = var.certificate_arn != null
 
   ecr_image_uri = "${aws_ecr_repository.rag_ops.repository_url}:${var.image_tag}"
 }

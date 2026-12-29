@@ -1,6 +1,9 @@
 import asyncio
 import json
+import logging
+import os
 import sys
+import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import TypedDict
@@ -15,6 +18,15 @@ BEDROCK_REGION = "eu-west-2"
 BEDROCK_MODEL_ID = "global.amazon.nova-2-lite-v1:0"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# One model call, then up to five rounds of search and model call.
+MAX_GRAPH_STEPS = 11
+
+# MCP starts the search server with only a few basic variables, so the
+# model cache settings have to be passed on explicitly.
+MODEL_SETTINGS = ("HF_HOME", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+
+logger = logging.getLogger("rag_ops.agent")
 
 
 SYSTEM_PROMPT = """
@@ -139,6 +151,11 @@ class LangGraphAgentService:
                 "src.mcp_server",
             ],
             cwd=str(PROJECT_ROOT),
+            env={
+                name: os.environ[name]
+                for name in MODEL_SETTINGS
+                if name in os.environ
+            },
         )
 
         self.exit_stack = None
@@ -158,8 +175,6 @@ class LangGraphAgentService:
         if self.graph is not None:
             return
 
-        print("Starting LangGraph agent service...")
-
         self.exit_stack = AsyncExitStack()
 
         try:
@@ -167,15 +182,8 @@ class LangGraphAgentService:
                 Client(self.server_params)
             )
 
-            print("Connected to MCP server.")
-
             tool_response = await self.mcp_client.list_tools()
             mcp_tools = tool_response.tools
-
-            print(
-                "MCP tools discovered:",
-                [tool.name for tool in mcp_tools],
-            )
 
             self.bedrock_tools = convert_mcp_tools_to_bedrock(
                 mcp_tools
@@ -187,7 +195,10 @@ class LangGraphAgentService:
 
             self.graph = self._build_graph()
 
-            print("LangGraph agent service ready.")
+            logger.info(
+                "agent started",
+                extra={"fields": {"tools": sorted(self.known_tool_names)}},
+            )
 
         except BaseException:
             await self.close()
@@ -206,7 +217,7 @@ class LangGraphAgentService:
         self.mcp_client = None
         self.graph = None
 
-        print("LangGraph agent service stopped.")
+        logger.info("agent stopped")
 
     async def _bedrock_node(
         self,
@@ -216,9 +227,12 @@ class LangGraphAgentService:
         Ask Bedrock what to do next.
         """
 
-        print("\n--- BEDROCK NODE ---")
+        started = time.perf_counter()
 
-        response = self.bedrock_client.converse(
+        # boto3 blocks. In a thread, the API can still answer health
+        # checks and other requests while the model responds.
+        response = await asyncio.to_thread(
+            self.bedrock_client.converse,
             modelId=BEDROCK_MODEL_ID,
             system=[
                 {
@@ -246,8 +260,17 @@ class LangGraphAgentService:
             + [assistant_message]
         )
 
-        print(
-            f"Stop reason: {stop_reason}"
+        logger.info(
+            "model responded",
+            extra={
+                "fields": {
+                    "stop_reason": stop_reason,
+                    "duration_ms": round(
+                        (time.perf_counter() - started) * 1000
+                    ),
+                    "tokens": response.get("usage", {}).get("totalTokens"),
+                }
+            },
         )
 
         final_answer = ""
@@ -283,8 +306,6 @@ class LangGraphAgentService:
         Execute MCP tool requests made by Bedrock.
         """
 
-        print("\n--- MCP TOOL NODE ---")
-
         assistant_message = state[
             "messages"
         ][-1]
@@ -317,14 +338,6 @@ class LangGraphAgentService:
 
             tool_input = tool_use["input"]
 
-            print(
-                f"Tool requested: {tool_name}"
-            )
-
-            print(
-                f"Tool input: {tool_input}"
-            )
-
             if tool_name not in self.known_tool_names:
                 payload = {
                     "error": (
@@ -348,19 +361,17 @@ class LangGraphAgentService:
             if "error" in payload:
                 raise RuntimeError("The MCP tool failed to process the request.")
 
-            print("MCP tool completed.")
-
-            if "found" in payload:
-                print(
-                    f"Evidence found: "
-                    f"{payload['found']}"
-                )
-
-            if "sources" in payload:
-                print(
-                    f"Sources: "
-                    f"{payload['sources']}"
-                )
+            # The question itself is not logged: it may hold private details.
+            logger.info(
+                "search completed",
+                extra={
+                    "fields": {
+                        "tool": tool_name,
+                        "found": payload.get("found"),
+                        "sources": payload.get("sources"),
+                    }
+                },
+            )
 
             if payload.get("found") is False:
                 no_evidence = True
@@ -552,7 +563,8 @@ class LangGraphAgentService:
         }
 
         final_state = await self.graph.ainvoke(
-            initial_state
+            initial_state,
+            {"recursion_limit": MAX_GRAPH_STEPS},
         )
 
         answer_text = final_state["final_answer"]
@@ -562,6 +574,7 @@ class LangGraphAgentService:
             answer_text, final_state["evidence"]
         ):
             answer_text = CITATION_MISMATCH_RESPONSE
+            logger.warning("answer withheld: citations do not match evidence")
 
         return {
             "answer": answer_text,

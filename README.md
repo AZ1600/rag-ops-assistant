@@ -28,7 +28,7 @@ For a two-minute code review, follow these links before reading the full walkthr
 
 | Verification | Recorded outcome | Interpretation |
 | --- | --- | --- |
-| Offline regression suite | **144 passed** (also reproduced locally on 30 October 2026) | Deterministic tests with controlled fakes; not a live Bedrock evaluation |
+| Offline regression suite | **162 passed** (29 December 2026) | Deterministic tests with controlled fakes; not a live Bedrock evaluation |
 | Fixed retrieval evaluation | **32/32** | Source selection and abstention on development cases |
 | Targeted retrieval probes | **12/12**, plus **12/12** terminology cases | Specific paraphrase and missing-fact scenarios |
 | Live AWS smoke checks (27 October 2026) | **4 HTTP 200 responses** | Two supported answers with evidence, two fixed refusals |
@@ -80,6 +80,8 @@ General questions can receive a direct Bedrock answer. Documentation questions a
 
 - **Traceable retrieval:** Section-aware Markdown chunking, stable chunk/source identifiers, semantic search with keyword overlap and cross-encoder reranking.
 - **Unsupported facts:** Literal-value checks for recognized cloud identifiers and durations, plus fixed refusal when search finds no evidence.
+- **Responsive under load:** Model calls run in threads, so `/health` keeps answering while Bedrock responds. Questions are capped at 1,000 characters and five search rounds.
+- **Traceable requests:** JSON logs share a `request_id` with the `X-Request-ID` response header. Question text is not logged.
 - **Targeted terminology handling:** A narrowly scoped quiet-service → idle-application retry; not unrestricted query rewriting.
 - **Reproducibility:** Fixed cases, corpus/index fingerprints, pinned dependency inputs and saved baseline/evaluation reports.
 - **Cost-aware AWS validation:** Temporary deployment, health and query checks, then explicit cleanup rather than an always-running demonstration stack.
@@ -89,11 +91,11 @@ See [retrieval improvements](docs/retrieval-improvement.md), [terminology testin
 
 ## Validation and evidence
 
-Recorded validation through **27 October 2026** (with the unchanged **144-test baseline** reproduced locally on **30 October 2026**):
+Offline tests last recorded on **29 December 2026**; all other results are from **27 October 2026**:
 
 | Check | Result | What it measures |
 | --- | ---: | --- |
-| Deterministic offline tests | **144 passed** | Ingestion, retrieval, agent/tool behaviour, API errors, evaluation logic and controlled fakes |
+| Deterministic offline tests | **162 passed** | Ingestion, retrieval, agent/tool behaviour, API errors, responsiveness, logging, evaluation logic and controlled fakes |
 | Fixed retrieval evaluation | **32/32** | Source selection and abstention: 20 supported, 4 ambiguous/cross-project, 8 unsupported |
 | Existing targeted probes | **12/12** | Paraphrases and concept/value boundaries |
 | Additional terminology cases | **12/12** | Supported wording and nearby unsupported/missing-fact questions |
@@ -244,7 +246,7 @@ Earlier ECR scanning, Terraform reconciliation, MCP integration and automated de
 
 The earlier validated AWS design used **Linux ARM64 ECS Fargate (1 vCPU, 2 GB RAM)** behind an ALB restricted to the owner's `/32` IP address. The task accepted traffic on port `8000` from the ALB security group. ECR stored the image, CloudWatch collected logs, Terraform managed infrastructure and GitHub Actions delivered image/task revisions.
 
-[Tests workflow](.github/workflows/tests.yml): runs the deterministic suite for pull requests and `main` pushes using read-only repository permissions and uploads a JUnit artifact.
+[Tests workflow](.github/workflows/tests.yml): runs for pull requests and `main` pushes with read-only repository permissions and no AWS access. It runs the deterministic suite, validates and tests the Terraform against a mocked provider, and checks that the container can search without root or network access.
 
 [Deployment workflow](.github/workflows/deploy.yml): automatic ECS deployment requires a successful `Tests` run on `main`, deployment-relevant changes and `ENABLE_AUTOMATIC_ECS_DEPLOY=true`. Documentation-only changes are outside the automatic deployment filter. The explicit manual **Run workflow** action on `main` requests deployment without waiting for a new test run; verify that revision's test status first.
 
@@ -259,7 +261,7 @@ CI settings do not guarantee that infrastructure is shut down or prevent cloud c
 - **Operations evidence:** The most recent temporary AWS stack was removed. Earlier image scans and automated deployment records are historical; the latest manual session did not rerun those workflows.
 - **Cost:** Running Bedrock and AWS resources can incur charges; do not deploy without reviewing IAM, exposure and budget controls.
 
-**Possible next improvements:** Enforce retrieval for documentation questions, expand citation syntax handling and claim-level support checks, add independent held-out question sets and generated-answer review, introduce API access controls, test prompt-injection robustness, measure retrieval latency, validate Terraform changes in PRs, and add production-grade release protections.
+**Possible next improvements:** Enforce retrieval for documentation questions, expand citation syntax handling and claim-level support checks, add independent held-out question sets and generated-answer review, introduce API access controls, test prompt-injection robustness, measure retrieval latency, and add production-grade release protections.
 
 ## Repository map
 

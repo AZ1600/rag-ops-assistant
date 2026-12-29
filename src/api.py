@@ -1,13 +1,22 @@
+import logging
+import time
 from contextlib import asynccontextmanager
+from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Response
+from pydantic import BaseModel, Field
 
 from src.langgraph_agent import LangGraphAgentService
+from src.logging_setup import configure_logging, request_id
+
+
+MAX_QUESTION_LENGTH = 1000
+
+logger = logging.getLogger("rag_ops.api")
 
 
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=MAX_QUESTION_LENGTH)
 
 
 class EvidenceItem(BaseModel):
@@ -30,7 +39,7 @@ async def lifespan(app: FastAPI):
     Reuse it for every request.
     """
 
-    print("Starting RAG Ops API...")
+    configure_logging()
 
     agent_service = LangGraphAgentService()
 
@@ -38,17 +47,11 @@ async def lifespan(app: FastAPI):
 
     app.state.agent_service = agent_service
 
-    print("RAG Ops API ready.")
-
     try:
         yield
 
     finally:
-        print("Stopping RAG Ops API...")
-
         await agent_service.close()
-
-        print("RAG Ops API stopped.")
 
 
 app = FastAPI(
@@ -76,7 +79,12 @@ async def health():
 )
 async def ask(
     request: AskRequest,
+    response: Response,
 ):
+    request_id.set(str(uuid4()))
+    response.headers["X-Request-ID"] = request_id.get()
+    started = time.perf_counter()
+
     question = request.question.strip()
 
     if not question:
@@ -97,14 +105,23 @@ async def ask(
         ) from exc
 
     except Exception as exc:
-        print(
-            f"Agent error: {exc}"
-        )
+        logger.exception("question failed")
 
         raise HTTPException(
             status_code=500,
             detail="The agent failed to process the question.",
+            headers={"X-Request-ID": request_id.get()},
         ) from exc
+
+    logger.info(
+        "question answered",
+        extra={
+            "fields": {
+                "duration_ms": round((time.perf_counter() - started) * 1000),
+                "sources": result["sources"],
+            }
+        },
+    )
 
     return AskResponse(
         answer=result["answer"],

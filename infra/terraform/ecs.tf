@@ -74,10 +74,7 @@ resource "aws_ecs_service" "rag_ops" {
   }
 
   network_configuration {
-    subnets = [
-      "subnet-0b196ae7fd3217cb2"
-    ]
-
+    subnets          = local.public_subnet_ids
     security_groups  = [aws_security_group.task.id]
     assign_public_ip = true
   }
@@ -89,7 +86,8 @@ resource "aws_ecs_service" "rag_ops" {
   }
 
   depends_on = [
-    aws_lb_listener.http
+    aws_lb_listener.http,
+    aws_lb_listener.https
   ]
 
   # GitHub Actions updates the service to newly registered

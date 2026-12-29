@@ -543,6 +543,15 @@ This provides centralized visibility into:
 - agent errors
 - container failures
 
+Each line is a JSON object. Lines from the same question share a `request_id`,
+which is also returned in the `X-Request-ID` response header. Questions are not
+logged. For example, this CloudWatch Logs Insights query finds slow model calls:
+
+```text
+filter message = "model responded" and duration_ms > 3000
+| sort duration_ms desc
+```
+
 ---
 
 ## Infrastructure as Code
@@ -574,10 +583,13 @@ Terraform manages:
 - GitHub Actions deployment IAM role
 - GitHub Actions deployment IAM policy
 
-The default VPC and existing subnets have Terraform data sources. The checked-in
-ECS service currently selects a specific subnet ID in `infra/terraform/ecs.tf`;
-review that account-specific selection before reusing the configuration in
-another account or region. This documentation update does not change it.
+The load balancer and ECS service use every subnet in the default VPC. Set
+`subnet_ids` to choose specific public subnets instead. Set `certificate_arn` to
+an ACM certificate to serve HTTPS and redirect HTTP to it. Application logs are
+kept for 14 days unless `log_retention_days` is changed.
+
+These options were added after the recorded deployments. They are checked with
+`terraform validate` in CI but have not been applied to a live account.
 
 ### Terraform Structure
 

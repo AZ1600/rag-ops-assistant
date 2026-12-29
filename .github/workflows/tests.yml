@@ -49,3 +49,68 @@ jobs:
           name: pytest-results
           path: test-results/pytest.xml
           if-no-files-found: warn
+
+  terraform:
+    name: Terraform (no AWS access)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/terraform
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.15.5"
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+
+      - name: Initialize without state
+        run: terraform init -backend=false
+
+      - name: Validate
+        run: terraform validate
+
+      - name: Test with a mocked AWS provider
+        run: terraform test
+
+  container:
+    name: Container (no AWS access)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t rag-ops-assistant:ci .
+
+      - name: Search the knowledge base without root or network access
+        run: |
+          docker run --rm --network none rag-ops-assistant:ci python -c "
+          import os
+          import asyncio
+          from src.langgraph_agent import LangGraphAgentService, mcp_result_to_payload
+
+          async def search():
+              agent = LangGraphAgentService()
+              await agent.start()
+              try:
+                  return mcp_result_to_payload(await agent.mcp_client.call_tool(
+                      'search_knowledge_base',
+                      {'question': 'How does CloudOps prevent unsafe remediation?'},
+                  ))
+              finally:
+                  await agent.close()
+
+          assert os.getuid() != 0, 'container runs as root'
+          result = asyncio.run(search())
+          assert result['found'], result
+          print(result['sources'])
+          "
